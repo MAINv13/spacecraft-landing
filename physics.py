@@ -1,192 +1,197 @@
 # ========================================
-# ФИЗИКА КОРАБЛЯ
+# ФИЗИКА КОРАБЛЯ (РАБОТА С self.y)
 # ========================================
 import math
 import pygame
 from constants import *
 
-# Глобальные переменные для взаимодействия с рельефом
-landing_zones = []  # Список безопасных зон посадки
-get_ground_y = None  # Функция получения высоты земли
+landing_zones = []
+get_ground_y = None
 
 
 def set_terrain_functions(ground_func, zones):
-    """
-    Устанавливает функции для работы с рельефом
-    Вызывается из graphics.py при генерации местности
-    """
     global get_ground_y, landing_zones
     get_ground_y = ground_func
     landing_zones = zones
 
 
+def normalize_angle(angle):
+    """
+    Приводит угол к диапазону -180° до +180°
+
+    Примеры:
+    370° → 10°
+    -370° → -10°
+    540° → 180°
+    720° → 0°
+    """
+    # Приводим к диапазону 0-360
+    angle = angle % 360
+
+    # Если угол больше 180, переводим в отрицательный диапазон
+    if angle > 180:
+        angle -= 360
+
+    return angle
+
+
 class Spaceship:
-    """Класс космического корабля с физической моделью"""
+    """Космический корабль с векторной физикой"""
 
-    def __init__(self, x, altitude):
-        """
-        Инициализация корабля
-        x - горизонтальная позиция (пиксели)
-        altitude - высота над землёй (метры)
-        """
-        # Позиция и скорость
+    def __init__(self, x, y):
+        """Инициализация корабля"""
         self.x = x
-        self.vx = 0  # Горизонтальная скорость (м/с)
-        self.vy = 0  # Вертикальная скорость (м/с, положительная = вниз)
-        self.altitude = altitude  # Высота над землёй (метры)
+        self.y = y
 
-        # Управление
-        self.angle = 0  # Угол наклона (градусы, 0 = вертикально)
-        self.thrust = 0  # Текущая тяга двигателей (кН)
+        self.vx = 0.0
+        self.vy = 0.0
 
-        # Состояние посадки
+        self.ax = 0.0
+        self.ay = 0.0
+
+        self.angle = 0.0
+        self.direction_x = 0.0
+        self.direction_y = -1.0
+
+        self.thrust = 0.0
+
         self.landed = False
         self.landing_status = "В ПОЛЁТЕ"
         self.status_color = GREEN
-        self.landing_time = 0
+        self.landing_speed = 0.0
 
-        # ТАЙМЕР ПОЛЁТА
-        self.start_time = pygame.time.get_ticks()  # Время старта в миллисекундах
-        self.flight_duration = 0  # Длительность полёта (секунды)
+        self.start_time = pygame.time.get_ticks()
+        self.flight_duration = 0
 
-        # Вычисляем начальную позицию Y на экране
-        if get_ground_y:
-            ground_y = get_ground_y(x)  # Получаем высоту земли в точке X
-            self.y = ground_y - 70 - self.altitude * PIXELS_PER_METER
-        else:
-            self.y = HEIGHT - 190 - self.altitude * PIXELS_PER_METER
+    def update_direction_vector(self):
+        """Вычисляем вектор направления ракеты из текущего угла"""
+        angle_rad = math.radians(self.angle)
+        self.direction_x = math.sin(angle_rad)
+        self.direction_y = -math.cos(angle_rad)
 
-    def update(self, keys):
-        """
-        Обновление физики корабля каждый кадр
-        keys - состояние клавиш (pygame.key.get_pressed())
-        """
-        if self.landed:
-            return  # Если приземлились - не обновляем физику
-
-        # ========================================
-        # ОБРАБОТКА УПРАВЛЕНИЯ (✅ с плавным поворотом)
-        # ========================================
-        # Целевой угол (куда хотим повернуть)
-        target_angle = self.angle
-
-        if keys[pygame.K_LEFT]:
-            target_angle = max(self.angle - ANGLE_STEP, -ANGLE_MAX)
-        if keys[pygame.K_RIGHT]:
-            target_angle = min(self.angle + ANGLE_STEP, ANGLE_MAX)
-
-        # ✅ ПЛАВНАЯ интерполяция угла (убирает рывки при повороте)
-        # Угол постепенно приближается к целевому (коэффициент 0.3 = 30% за кадр)
-        self.angle = self.angle * 0.7 + target_angle * 0.3
-
-        # Целевая тяга
-        target_thrust = self.thrust
-
-        if keys[pygame.K_UP]:
-            target_thrust = min(self.thrust + THRUST_STEP, MAX_THRUST)
-        if keys[pygame.K_DOWN]:
-            target_thrust = max(self.thrust - THRUST_STEP, 0)
-
-        # ✅ ПЛАВНОЕ изменение тяги (убирает рывки при изменении мощности)
-        self.thrust = self.thrust * 0.8 + target_thrust * 0.2
-
-        # ========================================
-        # РАСЧЁТ СИЛ И УСКОРЕНИЙ
-        # ========================================
-        angle_rad = math.radians(self.angle)  # Переводим градусы в радианы
-
-        # 1. Тяга двигателя
-        thrust_force = self.thrust * 1000  # кН → Н (ньютоны)
-        thrust_acceleration = thrust_force / SHIP_MASS  # F = ma → a = F/m
-        # Разложение ускорения по осям (sin для X, cos для Y)
-        thrust_ax = thrust_acceleration * math.sin(angle_rad)
-        thrust_ay = -thrust_acceleration * math.cos(angle_rad)  # Минус, т.к. Y вниз
-
-        # 2. ✅ БЕЗ демпфирования - чистая физика
-        drag_ax = 0
-        drag_ay = 0
-
-        # 3. Общее ускорение = гравитация + тяга
-        ax = thrust_ax + drag_ax
-        ay = GRAVITY + thrust_ay + drag_ay
-
-        # ========================================
-        # ОБНОВЛЕНИЕ СКОРОСТИ И ПОЗИЦИИ
-        # ========================================
-        # Метод Эйлера: v_new = v_old + a * dt
-        self.vx += ax * DT
-        self.vy += ay * DT
-
-        # ✅ Прямое обновление позиции БЕЗ сглаживания
-        self.altitude -= self.vy * DT  # Высота уменьшается при падении
-        self.x += self.vx * DT * PIXELS_PER_METER  # Горизонтальное движение
-
-        # Получаем высоту земли в текущей позиции
+    def get_altitude(self):
+        """Вычисляем высоту над землёй в метрах (для UI)"""
         if get_ground_y:
             ground_y = get_ground_y(self.x)
         else:
-            ground_y = HEIGHT - 120
+            ground_y = HEIGHT - 180
 
-        # Пересчитываем экранную координату Y
-        self.y = ground_y - 70 - self.altitude * PIXELS_PER_METER
+        distance_pixels = ground_y - (self.y + 70)
+        altitude_meters = distance_pixels / PIXELS_PER_METER
+        return max(0, altitude_meters)
 
-        # ========================================
-        # ПРОВЕРКА СТОЛКНОВЕНИЯ С ЗЕМЛЁЙ
-        # ========================================
-        if self.y >= ground_y - 70:
-            self.altitude = 0
+    def update(self, keys):
+        """Обновление физики каждый кадр"""
+        if self.landed:
+            return
+
+        # ШАГ 1: УПРАВЛЕНИЕ УГЛОМ
+        if keys[pygame.K_LEFT]:
+            self.angle -= ANGLE_STEP
+        if keys[pygame.K_RIGHT]:
+            self.angle += ANGLE_STEP
+
+        # ✅ НОВОЕ: Нормализуем угол к диапазону -180° до +180°
+        self.angle = normalize_angle(self.angle)
+
+        self.update_direction_vector()
+
+        # ШАГ 2: УПРАВЛЕНИЕ ТЯГОЙ
+        if keys[pygame.K_UP]:
+            self.thrust += THRUST_STEP
+            if self.thrust > MAX_THRUST:
+                self.thrust = MAX_THRUST
+
+        if keys[pygame.K_DOWN]:
+            self.thrust -= THRUST_STEP
+            if self.thrust < 0:
+                self.thrust = 0
+
+        # ШАГ 3: ВЫЧИСЛЯЕМ УСКОРЕНИЕ
+        thrust_force = self.thrust * 1000
+        thrust_accel_meters = thrust_force / SHIP_MASS
+        thrust_accel_pixels = thrust_accel_meters * PIXELS_PER_METER
+
+        thrust_ax = thrust_accel_pixels * self.direction_x
+        thrust_ay = thrust_accel_pixels * self.direction_y
+
+        gravity_pixels = GRAVITY * PIXELS_PER_METER
+        gravity_ax = 0.0
+        gravity_ay = gravity_pixels
+
+        self.ax = thrust_ax + gravity_ax
+        self.ay = thrust_ay + gravity_ay
+
+        # ШАГ 4: ОБНОВЛЯЕМ СКОРОСТЬ
+        self.vx += self.ax * DT
+        self.vy += self.ay * DT
+
+        # ШАГ 5: ОБНОВЛЯЕМ ПОЗИЦИЮ
+        self.x += self.vx * DT
+        self.y += self.vy * DT
+
+        # ШАГ 6: ПРОВЕРКА СТОЛКНОВЕНИЯ С ЗЕМЛЁЙ
+        if get_ground_y:
+            ground_y = get_ground_y(self.x)
+        else:
+            ground_y = HEIGHT - 180
+
+        if self.y + 70 >= ground_y:
+            landing_speed_pixels = abs(self.vy)
+            self.landing_speed = landing_speed_pixels / PIXELS_PER_METER
+
             self.landed = True
             self.y = ground_y - 70
-            self.landing_time = pygame.time.get_ticks()
+            self.vy = 0
+            self.vx = 0
+            self.flight_duration = (pygame.time.get_ticks() - self.start_time) / 1000.0
 
-            # Вычисляем длительность полёта
-            self.flight_duration = (self.landing_time - self.start_time) / 1000.0
+            angle_abs = abs(self.angle)
 
-            # Параметры посадки
-            landing_speed = abs(self.vy)  # Скорость удара
-            angle_abs = abs(self.angle)  # Угол наклона
-
-            # Проверка: в зоне посадки или нет?
-            in_landing_zone = False
+            # Проверка зоны
+            in_zone = False
             if landing_zones:
                 for zone in landing_zones:
                     if zone['start_x'] <= self.x <= zone['end_x']:
-                        in_landing_zone = True
+                        in_zone = True
                         break
             else:
-                in_landing_zone = True
+                in_zone = True
 
-            # Определение результата посадки
-            if not in_landing_zone:
+            # Определяем результат
+            if not in_zone:
                 self.landing_status = "КРУШЕНИЕ (ВНЕ ЗОНЫ)"
                 self.status_color = RED
-            elif landing_speed < 10 and angle_abs < 5:
+            elif self.landing_speed < 10 and angle_abs < 5:
                 self.landing_status = "УСПЕХ"
                 self.status_color = GREEN
-            elif landing_speed < 15 and angle_abs < 15:
+            elif self.landing_speed < 15 and angle_abs < 15:
                 self.landing_status = "ЖЁСТКАЯ ПОСАДКА"
                 self.status_color = YELLOW
             else:
                 self.landing_status = "КРУШЕНИЕ"
                 self.status_color = RED
 
-        # ========================================
-        # ОГРАНИЧЕНИЕ ПО КРАЯМ ЭКРАНА
-        # ========================================
+        # ГРАНИЦЫ ЭКРАНА
         if self.x < 40:
             self.x = 40
-            self.vx = 0  # Останавливаем
+            self.vx = 0
         if self.x > WIDTH - 40:
             self.x = WIDTH - 40
             self.vx = 0
 
     def get_flight_time(self):
-        """Получить текущее время полёта в секундах"""
+        """Получить время полёта"""
         if self.landed:
-            return self.flight_duration  # Если приземлились - возвращаем зафиксированное время
-        else:
-            return (pygame.time.get_ticks() - self.start_time) / 1000.0  # Текущее время
+            return self.flight_duration
+        return (pygame.time.get_ticks() - self.start_time) / 1000.0
 
     def reset(self):
-        """Сброс корабля в начальное состояние"""
-        self.__init__(WIDTH / 2, 600)
+        """Перезапуск"""
+        if get_ground_y:
+            ground_y = get_ground_y(WIDTH / 2)
+        else:
+            ground_y = HEIGHT - 180
+
+        initial_y = ground_y - 70 - 600 * PIXELS_PER_METER
+        self.__init__(WIDTH / 2, initial_y)

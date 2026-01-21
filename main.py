@@ -8,78 +8,69 @@ from physics import Spaceship
 from graphics import draw_frame, generate_terrain
 from ui import update_ui
 
-# Инициализация Pygame
+# ИНИЦИАЛИЗАЦИЯ PYGAME
 pygame.init()
 
-# Создание окна
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
 pygame.display.set_caption("Симулятор посадки космического корабля")
 clock = pygame.time.Clock()
 
-# Шрифты
 font_small = pygame.font.Font(None, 18)
 font_large = pygame.font.Font(None, 28)
 
-# Генерация рельефа при старте
+# ИНИЦИАЛИЗАЦИЯ ИГРЫ
 generate_terrain()
 
-# Создаём корабль с Y-координатой
-initial_y = HEIGHT - 180 - 70 - 600 * PIXELS_PER_METER
+initial_y = HEIGHT - 250 - 70 - 600 * PIXELS_PER_METER
 ship = Spaceship(WIDTH / 2, initial_y)
 
-# Кадры анимаций
+frame_counter = 0
 explosion_frame = -1
 success_frame = -1
 
-# ========================================
 # ГЛАВНЫЙ ИГРОВОЙ ЦИКЛ
-# ========================================
 running = True
 while running:
-    # Обработка событий
+    # ОБРАБОТКА СОБЫТИЙ
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             running = False
 
-        # ПРОБЕЛ = перезапуск игры
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
-            generate_terrain()
-            ship.reset()
-            explosion_frame = -1
-            success_frame = -1
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_SPACE:
+                generate_terrain()
+                ship.reset()
+                explosion_frame = -1
+                success_frame = -1
 
-    # Получаем состояние клавиш
+            elif event.key == pygame.K_m:
+                ship.toggle_mode()
+
+    # ОБНОВЛЕНИЕ ИГРЫ
     keys = pygame.key.get_pressed()
-    # Обновляем физику корабля
-    ship.update(keys)
 
-    # ========================================
+    if explosion_frame == -1 and success_frame == -1:
+        ship.update(keys)
+
     # ОБРАБОТКА КРУШЕНИЯ
-    # ========================================
     if ship.landed and ship.landing_status in ["КРУШЕНИЕ", "КРУШЕНИЕ (ВНЕ ЗОНЫ)"]:
         if explosion_frame == -1:
             explosion_frame = 0
         else:
             explosion_frame += 1
 
-    # ========================================
     # ОБРАБОТКА УСПЕХА
-    # ========================================
     if ship.landed and ship.landing_status in ["УСПЕХ", "ЖЁСТКАЯ ПОСАДКА"]:
         if success_frame == -1:
             success_frame = 0
         else:
             success_frame += 1
 
-    # ========================================
     # ОТРИСОВКА
-    # ========================================
     draw_frame(screen, ship, font_small, explosion_frame)
-    update_ui(screen, ship, font_small, font_large)
+    update_ui(screen, ship, font_small, font_large, frame_counter)
 
-    # ========================================
     # УВЕДОМЛЕНИЕ ОБ УСПЕХЕ
-    # ========================================
     if success_frame >= 0:
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 150))
@@ -104,7 +95,6 @@ while running:
         milliseconds = int((flight_time % 1) * 100)
         time_str = f"{minutes:02d}:{seconds:02d}.{milliseconds:02d}"
 
-        # ✅ ИСПРАВЛЕНО: Используем сохранённую скорость
         landing_speed = ship.landing_speed
 
         stats_font = pygame.font.Font(None, 36)
@@ -112,7 +102,9 @@ while running:
             f"Время полёта: {time_str}",
             f"Скорость посадки: {landing_speed:.1f} м/с",
             f"Угол: {abs(ship.angle):.1f}°",
-            f"Тяга: {ship.thrust:.1f} кН"
+            f"Тяга: {ship.thrust:.1f} кН",
+            f"Остаток топлива: {ship.fuel:.0f}л ({ship.fuel / MAX_FUEL * 100:.0f}%)",
+            f"Масса при посадке: {int(ship.get_mass())} кг"
         ]
 
         y_offset = HEIGHT // 2 - 20
@@ -127,9 +119,7 @@ while running:
         hint_rect = hint.get_rect(center=(WIDTH // 2, HEIGHT - 60))
         screen.blit(hint, hint_rect)
 
-    # ========================================
     # УВЕДОМЛЕНИЕ О КРУШЕНИИ
-    # ========================================
     if explosion_frame >= 60:
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 150))
@@ -159,15 +149,16 @@ while running:
         milliseconds = int((flight_time % 1) * 100)
         time_str = f"{minutes:02d}:{seconds:02d}.{milliseconds:02d}"
 
-        # ✅ ИСПРАВЛЕНО: Используем сохранённую скорость
         landing_speed = ship.landing_speed
 
         stats_font = pygame.font.Font(None, 36)
         stats_lines = [
             f"Время полёта: {time_str}",
-            f"Скорость: {landing_speed:.1f} м/с (макс 15)",
-            f"Угол: {abs(ship.angle):.1f}° (макс 15)",
-            f"Тяга: {ship.thrust:.1f} кН"
+            f"Скорость: {landing_speed:.1f} м/с (макс 12)",
+            f"Угол: {abs(ship.angle):.1f}° (макс 12)",
+            f"Тяга: {ship.thrust:.1f} кН",
+            f"Остаток топлива: {ship.fuel:.0f}л ({ship.fuel / MAX_FUEL * 100:.0f}%)",
+            f"Масса при посадке: {int(ship.get_mass())} кг"
         ]
 
         y_offset = HEIGHT // 2
@@ -182,10 +173,12 @@ while running:
         hint_rect = hint.get_rect(center=(WIDTH // 2, HEIGHT - 60))
         screen.blit(hint, hint_rect)
 
-    # Обновление экрана
+    # ОБНОВЛЕНИЕ ЭКРАНА
     pygame.display.flip()
     clock.tick(FPS)
 
-# Выход
+    frame_counter += 1
+
+# ВЫХОД
 pygame.quit()
 sys.exit()
